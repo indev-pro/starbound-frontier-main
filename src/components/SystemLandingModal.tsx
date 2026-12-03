@@ -674,7 +674,7 @@ export const SystemLandingModal: React.FC<SystemLandingModalProps> = ({
                             <Landmark className="w-5 h-5 text-amber-400 shrink-0" />
                             <div>
                               <div className="text-sm font-semibold text-zinc-100">
-                                Savings Vault &amp; Banking
+                                Bank
                               </div>
                               <div className="text-xs text-zinc-400 mt-0.5">
                                 Deposit for daily interest, withdraw funds, or manage credit lines

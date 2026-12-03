@@ -9,6 +9,7 @@ import {
   Compass,
   Keyboard,
   RotateCcw,
+  Dices,
 } from 'lucide-react';
 import { AudioSettings, soundFX } from '../utils/sound';
 import {
@@ -56,12 +57,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const masterPct = Math.round(audioSettings.masterVolume * 100);
   const sfxPct = Math.round(audioSettings.sfxVolume * 100);
   const musicPct = Math.round(audioSettings.musicVolume * 100);
+  const casinoPct = Math.round(audioSettings.casinoVolume * 100);
 
   const handleResetDefaults = () => {
     soundFX.playClick();
     soundFX.setMasterVolume(0.8);
     soundFX.setSfxVolume(0.85);
     soundFX.setMusicVolume(0.7);
+    soundFX.setCasinoVolume(0.85);
+    soundFX.toggleCasinoAmbience(true);
     soundFX.setMuted(false);
     resetGameSettings();
   };
@@ -212,12 +216,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
 
-              {/* Music Volume */}
+              {/* Music Volume (Main Space Ambient Loop) */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between font-mono">
                   <span className="text-zinc-200 inline-flex items-center gap-1.5 font-sans font-medium">
                     <Music className="w-3.5 h-3.5 text-sky-400" />
-                    Ambient Space Music
+                    Ambient Space Music (Main Loop)
                   </span>
                   <span className="text-sky-400 tabular-nums">
                     {audioSettings.musicEnabled ? `${musicPct}%` : 'OFF'}
@@ -233,6 +237,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="w-full accent-sky-400 cursor-pointer"
                 />
+              </div>
+
+              {/* Starport Casino Lounge Audio (Isolated from Main Loop) */}
+              <div className="space-y-2.5 p-3.5 rounded-xl bg-[#111113] border border-[#26262A]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-medium text-zinc-200">
+                      <Dices className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Starport Casino Lounge</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-400/10 text-amber-300 border border-amber-400/25">
+                        Isolated Loop
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      Separate from main space music loop — automatically pauses ambient music while visiting the casino.
+                    </p>
+                  </div>
+                  <span className="font-mono text-amber-400 tabular-nums text-xs font-semibold shrink-0">
+                    {audioSettings.casinoAmbienceEnabled ? `${casinoPct}%` : 'OFF'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={audioSettings.casinoAmbienceEnabled ? casinoPct : 0}
+                  onChange={(e) => {
+                    soundFX.setCasinoVolume(Number(e.target.value) / 100);
+                  }}
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playCasinoChip();
+                      soundFX.toggleCasinoAmbience();
+                    }}
+                    className={`px-2.5 py-1 rounded text-[11px] font-medium border transition-colors ${
+                      audioSettings.casinoAmbienceEnabled
+                        ? 'bg-amber-400/15 border-amber-400/40 text-amber-300 hover:bg-amber-400/25'
+                        : 'bg-[#171719] border-[#26262A] text-zinc-400 hover:bg-[#1C1C20]'
+                    }`}
+                  >
+                    {audioSettings.casinoAmbienceEnabled ? 'Casino Lounge: Active' : 'Casino Lounge: Disabled'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playCardShuffle();
+                      soundFX.playCasinoChip();
+                    }}
+                    className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#171719] border border-[#26262A] hover:border-amber-400/50 text-zinc-200 transition-colors"
+                  >
+                    Test Casino Audio
+                  </button>
+                </div>
               </div>
 
               {/* Quick Sound Actions */}

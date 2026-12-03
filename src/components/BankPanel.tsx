@@ -76,7 +76,7 @@ export const BankPanel: React.FC<BankPanelProps> = ({
   const loanOffers = [
     {
       id: 'small',
-      title: 'Emergency Bridge Loan',
+      title: 'Emergency Loan',
       amount: 10000,
       repay: 12000,
       desc: 'Quick liquidity injection for fuel and basic supplies.',
@@ -130,7 +130,7 @@ export const BankPanel: React.FC<BankPanelProps> = ({
               className="text-2xl font-bold text-zinc-50 mt-1"
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              Savings Vault &amp; Credit Office
+              Savings &amp; Loans
             </h1>
           </div>
 

@@ -4,16 +4,20 @@ export interface AudioSettings {
   masterVolume: number; // 0..1
   sfxVolume: number; // 0..1
   musicVolume: number; // 0..1
+  casinoVolume: number; // 0..1
   muted: boolean;
   musicEnabled: boolean;
+  casinoAmbienceEnabled: boolean;
 }
 
 const DEFAULT_SETTINGS: AudioSettings = {
   masterVolume: 0.8,
   sfxVolume: 0.85,
   musicVolume: 0.7,
+  casinoVolume: 0.85,
   muted: false,
   musicEnabled: true,
+  casinoAmbienceEnabled: true,
 };
 
 function loadAudioSettings(): AudioSettings {
@@ -35,11 +39,19 @@ function loadAudioSettings(): AudioSettings {
         typeof parsed.musicVolume === 'number'
           ? Math.max(0, Math.min(1, parsed.musicVolume))
           : DEFAULT_SETTINGS.musicVolume,
+      casinoVolume:
+        typeof parsed.casinoVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.casinoVolume))
+          : DEFAULT_SETTINGS.casinoVolume,
       muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
       musicEnabled:
         typeof parsed.musicEnabled === 'boolean'
           ? parsed.musicEnabled
           : DEFAULT_SETTINGS.musicEnabled,
+      casinoAmbienceEnabled:
+        typeof parsed.casinoAmbienceEnabled === 'boolean'
+          ? parsed.casinoAmbienceEnabled
+          : DEFAULT_SETTINGS.casinoAmbienceEnabled,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -54,6 +66,7 @@ class SoundController {
   private bgmAudio: HTMLAudioElement | null = null;
   private listeners = new Set<() => void>();
   public isAmbientPlaying = false;
+  private wasMusicPlayingBeforeCasino = false;
 
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
@@ -231,6 +244,11 @@ class SoundController {
     return Math.max(0, Math.min(1, this.settings.masterVolume * this.settings.musicVolume));
   }
 
+  private getEffectiveCasinoGain(): number {
+    if (this.settings.muted || !this.settings.casinoAmbienceEnabled) return 0;
+    return Math.max(0, Math.min(1, this.settings.masterVolume * this.settings.casinoVolume));
+  }
+
   private updateLiveAmbientGain() {
     if (this.bgmAudio) {
       this.bgmAudio.volume = this.getEffectiveMusicGain();
@@ -239,11 +257,11 @@ class SoundController {
   }
 
   private updateLiveCasinoGain() {
-    const sfx = this.getEffectiveSfxGain();
+    const casinoGain = this.getEffectiveCasinoGain();
     if (this.casinoAmbienceNodes) {
       const { ctx, masterGain } = this.casinoAmbienceNodes;
-      masterGain.gain.setTargetAtTime(0.065 * sfx, ctx.currentTime, 0.08);
-    } else if (this.casinoAmbienceWanted && sfx > 0.001) {
+      masterGain.gain.setTargetAtTime(0.065 * casinoGain, ctx.currentTime, 0.08);
+    } else if (this.casinoAmbienceWanted && casinoGain > 0.001) {
       this.startCasinoAmbience();
     }
   }
@@ -263,7 +281,13 @@ class SoundController {
       this.settings.muted = false;
     }
     this.updateLiveAmbientGain();
-    if (this.settings.musicEnabled && !this.settings.muted && this.settings.musicVolume > 0 && !this.isAmbientPlaying) {
+    if (
+      this.settings.musicEnabled &&
+      !this.settings.muted &&
+      this.settings.musicVolume > 0 &&
+      !this.isAmbientPlaying &&
+      !this.casinoAmbienceWanted
+    ) {
       this.startAmbientMusic();
     }
     this.notify();
@@ -271,15 +295,34 @@ class SoundController {
 
   setSfxVolume(vol: number) {
     this.settings.sfxVolume = Math.max(0, Math.min(1, vol));
+    this.notify();
+  }
+
+  setCasinoVolume(vol: number) {
+    this.settings.casinoVolume = Math.max(0, Math.min(1, vol));
+    if (vol > 0) {
+      this.settings.casinoAmbienceEnabled = true;
+    }
     this.updateLiveCasinoGain();
     this.notify();
+  }
+
+  toggleCasinoAmbience(enabled?: boolean): boolean {
+    const next = enabled !== undefined ? enabled : !this.settings.casinoAmbienceEnabled;
+    this.settings.casinoAmbienceEnabled = next;
+    if (next && this.settings.casinoVolume === 0) {
+      this.settings.casinoVolume = 0.85;
+    }
+    this.updateLiveCasinoGain();
+    this.notify();
+    return this.settings.casinoAmbienceEnabled;
   }
 
   setMusicVolume(vol: number) {
     this.settings.musicVolume = Math.max(0, Math.min(1, vol));
     if (vol > 0) {
       this.settings.musicEnabled = true;
-      if (!this.isAmbientPlaying && !this.settings.muted) {
+      if (!this.isAmbientPlaying && !this.settings.muted && !this.casinoAmbienceWanted) {
         this.startAmbientMusic();
       }
     } else {
@@ -295,7 +338,12 @@ class SoundController {
     if (muted) {
       this.updateLiveAmbientGain();
     } else {
-      if (this.settings.musicEnabled && this.settings.musicVolume > 0 && !this.isAmbientPlaying) {
+      if (
+        this.settings.musicEnabled &&
+        this.settings.musicVolume > 0 &&
+        !this.isAmbientPlaying &&
+        !this.casinoAmbienceWanted
+      ) {
         this.startAmbientMusic();
       } else {
         this.updateLiveAmbientGain();
@@ -320,6 +368,14 @@ class SoundController {
   }
 
   startAmbientMusic() {
+    if (this.casinoAmbienceWanted) {
+      // Hold main loop music while visiting the casino lounge; will auto-resume on lounge exit
+      this.wasMusicPlayingBeforeCasino = true;
+      this.isAmbientPlaying = true;
+      this.emit();
+      return;
+    }
+
     const audio = this.ensureBgmAudio();
     if (!audio) return;
     this.updateLiveAmbientGain();
@@ -345,6 +401,7 @@ class SoundController {
 
   stopAmbientMusic() {
     this.isAmbientPlaying = false;
+    this.wasMusicPlayingBeforeCasino = false;
     if (this.bgmAudio) {
       try {
         this.bgmAudio.pause();
@@ -357,8 +414,19 @@ class SoundController {
   // Quiet looping cantina / casino lounge ambience: distant crowd murmur, soft chatter swells, and chinking glasses
   startCasinoAmbience() {
     this.casinoAmbienceWanted = true;
-    const sfx = this.getEffectiveSfxGain();
-    if (sfx <= 0.001) return;
+
+    // Isolate casino sounds from main loop: pause background music during casino lounge visit
+    if (this.bgmAudio && !this.bgmAudio.paused) {
+      this.wasMusicPlayingBeforeCasino = true;
+      try {
+        this.bgmAudio.pause();
+      } catch {
+        // Ignore audio pause errors
+      }
+    }
+
+    const casinoGain = this.getEffectiveCasinoGain();
+    if (casinoGain <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
     if (this.casinoAmbienceNodes) {
@@ -369,7 +437,7 @@ class SoundController {
     const now = ctx.currentTime;
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(0.0001, now);
-    masterGain.gain.linearRampToValueAtTime(0.065 * sfx, now + 0.65);
+    masterGain.gain.linearRampToValueAtTime(0.065 * casinoGain, now + 0.65);
     masterGain.connect(ctx.destination);
 
     // Warm distant crowd murmur bed
@@ -408,7 +476,7 @@ class SoundController {
     const spawnLoungeDetail = () => {
       const active = this.casinoAmbienceNodes;
       if (!active || !this.casinoAmbienceWanted) return;
-      const curGain = this.getEffectiveSfxGain();
+      const curGain = this.getEffectiveCasinoGain();
       if (curGain <= 0.001 || active.ctx.state !== 'running') return;
 
       const t = active.ctx.currentTime;
@@ -490,45 +558,57 @@ class SoundController {
   stopCasinoAmbience() {
     this.casinoAmbienceWanted = false;
     const nodes = this.casinoAmbienceNodes;
-    if (!nodes) return;
-    this.casinoAmbienceNodes = null;
+    if (nodes) {
+      this.casinoAmbienceNodes = null;
 
-    if (nodes.eventTimer !== null) {
-      window.clearInterval(nodes.eventTimer);
+      if (nodes.eventTimer !== null) {
+        window.clearInterval(nodes.eventTimer);
+      }
+
+      const now = nodes.ctx.currentTime;
+      try {
+        nodes.masterGain.gain.setValueAtTime(nodes.masterGain.gain.value, now);
+        nodes.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.14);
+      } catch {
+        // Ignore gain ramp errors
+      }
+
+      window.setTimeout(() => {
+        try {
+          nodes.source.stop();
+          nodes.source.disconnect();
+        } catch {
+          // Ignore stop errors
+        }
+        try {
+          nodes.lfo.stop();
+          nodes.lfo.disconnect();
+        } catch {
+          // Ignore stop errors
+        }
+        try {
+          nodes.masterGain.disconnect();
+        } catch {
+          // Ignore disconnect errors
+        }
+      }, 180);
     }
 
-    const now = nodes.ctx.currentTime;
-    try {
-      nodes.masterGain.gain.setValueAtTime(nodes.masterGain.gain.value, now);
-      nodes.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.14);
-    } catch {
-      // Ignore gain ramp errors
+    // Seamlessly restore the main ambient space music loop when departing the casino lounge
+    if (
+      this.wasMusicPlayingBeforeCasino &&
+      this.settings.musicEnabled &&
+      !this.settings.muted &&
+      this.settings.musicVolume > 0
+    ) {
+      this.wasMusicPlayingBeforeCasino = false;
+      this.startAmbientMusic();
     }
-
-    window.setTimeout(() => {
-      try {
-        nodes.source.stop();
-        nodes.source.disconnect();
-      } catch {
-        // Ignore stop errors
-      }
-      try {
-        nodes.lfo.stop();
-        nodes.lfo.disconnect();
-      } catch {
-        // Ignore stop errors
-      }
-      try {
-        nodes.masterGain.disconnect();
-      } catch {
-        // Ignore disconnect errors
-      }
-    }, 180);
   }
 
   // Distinct paper-flutter / riffle-shuffle sound when a card hand is first dealt or reset
   playCardShuffle() {
-    const sfx = this.getEffectiveSfxGain();
+    const sfx = this.getEffectiveCasinoGain();
     if (sfx <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -585,7 +665,7 @@ class SoundController {
 
   // Tactile physical card snap (for Blackjack Hit / Double or single card placement)
   playCardSnap(offsetSec = 0) {
-    const sfx = this.getEffectiveSfxGain();
+    const sfx = this.getEffectiveCasinoGain();
     if (sfx <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -625,7 +705,7 @@ class SoundController {
 
   // Haptic layered Draw Cards sound: subtle cosmic digital swoosh + physical card snap(s)
   playCardDraw(cardsDrawn = 3) {
-    const sfx = this.getEffectiveSfxGain();
+    const sfx = this.getEffectiveCasinoGain();
     if (sfx <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -671,6 +751,154 @@ class SoundController {
     for (let i = 0; i < snapCount; i++) {
       this.playCardSnap(0.035 + i * 0.044);
     }
+  }
+
+  // Tactile dice tumble on felt table: polyhedral bounces that settle into place
+  playDiceRoll() {
+    const sfx = this.getEffectiveCasinoGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const noiseBuf = this.getWhiteNoiseBuffer(ctx);
+    const bounces = [0, 0.045, 0.095, 0.155, 0.22, 0.275];
+
+    bounces.forEach((offset, idx) => {
+      const t = now + offset;
+      const progress = idx / bounces.length;
+      const amp = (1 - progress * 0.65) * sfx;
+
+      // Soft felt thud impact
+      const osc = ctx.createOscillator();
+      const oscGain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(240 - idx * 18, t);
+      osc.frequency.exponentialRampToValueAtTime(80, t + 0.035);
+      oscGain.gain.setValueAtTime(0.06 * amp, t);
+      oscGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.038);
+      osc.connect(oscGain);
+      oscGain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.04);
+
+      // Acrylic dice edge click
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1800 + Math.random() * 800, t);
+      bp.Q.setValueAtTime(4.2, t);
+      const clickGain = ctx.createGain();
+      clickGain.gain.setValueAtTime(0.07 * amp, t);
+      clickGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.02);
+      src.connect(bp);
+      bp.connect(clickGain);
+      this.connectWithOptionalPan(ctx, clickGain, ctx.destination, (Math.random() - 0.5) * 0.8);
+      src.start(t, Math.random() * 0.5, 0.025);
+    });
+  }
+
+  // Crisp ceramic casino chip clack
+  playCasinoChip() {
+    const sfx = this.getEffectiveCasinoGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const noiseBuf = this.getWhiteNoiseBuffer(ctx);
+
+    [0, 0.016].forEach((delay, idx) => {
+      const t = now + delay;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3200 + idx * 600, t);
+      bp.Q.setValueAtTime(5.5, t);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime((idx === 0 ? 0.09 : 0.05) * sfx, t);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.024);
+
+      src.connect(bp);
+      bp.connect(gain);
+      this.connectWithOptionalPan(ctx, gain, ctx.destination, (idx === 0 ? -0.15 : 0.15));
+      src.start(t, Math.random() * 0.8, 0.026);
+    });
+  }
+
+  // Void Spinner / Slot stepper reel ratchet click
+  playSlotSpin() {
+    const sfx = this.getEffectiveCasinoGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const ticks = [0, 0.038, 0.082, 0.132, 0.19, 0.255];
+    ticks.forEach((offset, idx) => {
+      const t = now + offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1400 - idx * 80, t);
+      osc.frequency.exponentialRampToValueAtTime(600, t + 0.018);
+      gain.gain.setValueAtTime(0.05 * sfx, t);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.02);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.022);
+    });
+  }
+
+  // Sparkling casino victory / winning hand fanfare
+  playCasinoWin() {
+    const sfx = this.getEffectiveCasinoGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.07 * sfx, t);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  // Soft muted felt loss feedback
+  playCasinoLoss() {
+    const sfx = this.getEffectiveCasinoGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    [220, 180].forEach((freq, idx) => {
+      const t = now + idx * 0.09;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.045 * sfx, t);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
   }
 
   playClick() {

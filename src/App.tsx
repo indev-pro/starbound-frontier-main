@@ -131,6 +131,12 @@ export default function App() {
   } | null>(null);
   const transitionTimersRef = useRef<number[]>([]);
   const skipNextAutoSaveRef = useRef(false);
+  const galaxyRef = useRef(galaxy);
+  const playerRef = useRef(player);
+  const travelAnimRef = useRef(travelAnim);
+  galaxyRef.current = galaxy;
+  playerRef.current = player;
+  travelAnimRef.current = travelAnim;
 
   const noticeTimeoutRef = useRef<number | null>(null);
   const showNotice = useCallback((text: string, tone: 'info' | 'good' | 'warn' = 'info') => {
@@ -473,12 +479,6 @@ export default function App() {
   );
 
   // Animate hyperlane hops smoothly
-  const galaxyRef = useRef(galaxy);
-  const playerRef = useRef(player);
-  const travelAnimRef = useRef(travelAnim);
-  galaxyRef.current = galaxy;
-  playerRef.current = player;
-  travelAnimRef.current = travelAnim;
 
   const travelHopKey = travelAnim
     ? `${travelAnim.path.join('>')}_${travelAnim.currentHopIndex}`
@@ -1880,10 +1880,17 @@ export default function App() {
     showNotice(`5-day harbor clearance granted at ${sys.name}.`, 'good');
   };
 
-  if (screen === 'TITLE_MENU') {
-    return (
-      <>
-        <StarfieldBackground />
+  const currentSystem =
+    player && galaxy ? galaxy.systems[player.currentSystemId] : null;
+  const activeContractsCount = player
+    ? player.activeContracts.filter((c) => c.status === 'Active').length
+    : 0;
+
+  return (
+    <>
+      <StarfieldBackground />
+
+      {screen === 'TITLE_MENU' ? (
         <div className="relative z-10 h-screen w-screen overflow-hidden">
           <TitleScreen
             slotSummaries={slotSummaries}
@@ -1893,113 +1900,82 @@ export default function App() {
             onDeleteSlot={handleDeleteSlot}
           />
         </div>
-        <LoadingOverlay
-          visible={Boolean(loadingOverlay)}
-          title={loadingOverlay?.title ?? ''}
-          subtitle={loadingOverlay?.subtitle ?? ''}
-        />
-      </>
-    );
-  }
-
-  if (screen === 'GAME_OVER' && player && galaxy) {
-    const unlockedCount = Object.keys(player.unlockedMilestones ?? {}).length;
-    return (
-      <>
-        <StarfieldBackground />
+      ) : screen === 'GAME_OVER' && player && galaxy ? (
         <div className="relative z-10 h-screen w-screen overflow-hidden bg-transparent text-zinc-100 flex items-center justify-center p-6">
           <div className="w-full max-w-md bg-[#171719]/95 border border-[#26262A] rounded-xl p-6 space-y-5">
-          <div className="border-b border-[#26262A] pb-4">
-            <div className="text-xs text-rose-400 font-medium">
-              Vessel Lost · {formatSlotLabel(activeSlotId)}
+            <div className="border-b border-[#26262A] pb-4">
+              <div className="text-xs text-rose-400 font-medium">
+                Vessel Lost · {formatSlotLabel(activeSlotId)}
+              </div>
+              <h1
+                className="text-2xl font-bold text-zinc-50 mt-1"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                Voyage Ended
+              </h1>
             </div>
-            <h1
-              className="text-2xl font-bold text-zinc-50 mt-1"
-              style={{ fontFamily: 'var(--font-display)' }}
+            <p className="text-sm text-zinc-400 leading-relaxed">
+              {player.ship.customName} suffered catastrophic hull failure on Day{' '}
+              {galaxy.day}. Your guild ledger remains archived.
+            </p>
+            <div className="grid grid-cols-2 gap-3 text-xs font-mono tabular-nums bg-[#111113] border border-[#26262A] rounded-lg p-4">
+              <div>
+                <div className="text-zinc-500 font-sans">Final Credits</div>
+                <div className="text-amber-400 font-semibold mt-0.5">
+                  {player.credits.toLocaleString()} cr
+                </div>
+              </div>
+              <div>
+                <div className="text-zinc-500 font-sans">Net Profit</div>
+                <div className="text-zinc-100 font-semibold mt-0.5">
+                  {player.netProfit.toLocaleString()} cr
+                </div>
+              </div>
+              <div>
+                <div className="text-zinc-500 font-sans">Systems Indexed</div>
+                <div className="text-zinc-100 font-semibold mt-0.5">
+                  {player.systemsVisited}
+                </div>
+              </div>
+              <div>
+                <div className="text-zinc-500 font-sans">Trades Logged</div>
+                <div className="text-zinc-100 font-semibold mt-0.5">
+                  {player.tradesCompleted}
+                </div>
+              </div>
+              <div className="col-span-2 pt-2 border-t border-[#26262A]/80 flex items-center justify-between">
+                <span className="text-zinc-500 font-sans">Career Milestones</span>
+                <span className="text-emerald-400 font-semibold">
+                  {Object.keys(player.unlockedMilestones ?? {}).length} / {TOTAL_MILESTONES}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                runTransition(
+                  'Returning to Start Menu',
+                  'Clearing lost vessel archive',
+                  () => {
+                    const updated = deleteSaveSlot(activeSlotId);
+                    setSlotSummaries(updated);
+                    setShowLanding(false);
+                    setPendingEncounter(null);
+                    setTravelAnim(null);
+                    setActiveTab('GALAXY_MAP');
+                    setScreen('TITLE_MENU');
+                  },
+                  380
+                );
+              }}
+              className="w-full px-4 py-2.5 text-sm font-semibold rounded-lg bg-amber-400 text-zinc-950 hover:bg-amber-300 transition-colors"
             >
-              Voyage Ended
-            </h1>
+              Return to Start Menu
+            </button>
           </div>
-          <p className="text-sm text-zinc-400 leading-relaxed">
-            {player.ship.customName} suffered catastrophic hull failure on Day{' '}
-            {galaxy.day}. Your guild ledger remains archived.
-          </p>
-          <div className="grid grid-cols-2 gap-3 text-xs font-mono tabular-nums bg-[#111113] border border-[#26262A] rounded-lg p-4">
-            <div>
-              <div className="text-zinc-500 font-sans">Final Credits</div>
-              <div className="text-amber-400 font-semibold mt-0.5">
-                {player.credits.toLocaleString()} cr
-              </div>
-            </div>
-            <div>
-              <div className="text-zinc-500 font-sans">Net Profit</div>
-              <div className="text-zinc-100 font-semibold mt-0.5">
-                {player.netProfit.toLocaleString()} cr
-              </div>
-            </div>
-            <div>
-              <div className="text-zinc-500 font-sans">Systems Indexed</div>
-              <div className="text-zinc-100 font-semibold mt-0.5">
-                {player.systemsVisited}
-              </div>
-            </div>
-            <div>
-              <div className="text-zinc-500 font-sans">Trades Logged</div>
-              <div className="text-zinc-100 font-semibold mt-0.5">
-                {player.tradesCompleted}
-              </div>
-            </div>
-            <div className="col-span-2 pt-2 border-t border-[#26262A]/80 flex items-center justify-between">
-              <span className="text-zinc-500 font-sans">Career Milestones</span>
-              <span className="text-emerald-400 font-semibold">
-                {unlockedCount} / {TOTAL_MILESTONES}
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              runTransition(
-                'Returning to Start Menu',
-                'Clearing lost vessel archive',
-                () => {
-                  const updated = deleteSaveSlot(activeSlotId);
-                  setSlotSummaries(updated);
-                  setShowLanding(false);
-                  setPendingEncounter(null);
-                  setTravelAnim(null);
-                  setActiveTab('GALAXY_MAP');
-                  setScreen('TITLE_MENU');
-                },
-                380
-              );
-            }}
-            className="w-full px-4 py-2.5 text-sm font-semibold rounded-lg bg-amber-400 text-zinc-950 hover:bg-amber-300 transition-colors"
-          >
-            Return to Start Menu
-          </button>
         </div>
-      </div>
-      <LoadingOverlay
-        visible={Boolean(loadingOverlay)}
-        title={loadingOverlay?.title ?? ''}
-        subtitle={loadingOverlay?.subtitle ?? ''}
-      />
-      </>
-    );
-  }
-
-  if (!player || !galaxy || !shipStats) return null;
-
-  const currentSystem = galaxy.systems[player.currentSystemId];
-  const activeContractsCount = player.activeContracts.filter(
-    (c) => c.status === 'Active'
-  ).length;
-
-  return (
-    <>
-      <StarfieldBackground />
-      <div className="relative z-10 h-screen w-screen flex flex-col bg-transparent text-zinc-100 overflow-hidden">
+      ) : player && galaxy && shipStats && currentSystem ? (
+        <div className="relative z-10 h-screen w-screen flex flex-col bg-transparent text-zinc-100 overflow-hidden">
       <TopBar
         activeTab={activeTab}
         onSelectTab={(tab) => {
@@ -2188,12 +2164,15 @@ export default function App() {
           {notice.text}
         </div>
       )}
-    </div>
-    <LoadingOverlay
-      visible={Boolean(loadingOverlay)}
-      title={loadingOverlay?.title ?? ''}
-      subtitle={loadingOverlay?.subtitle ?? ''}
-    />
+      </div>
+      ) : (
+        <div className="relative z-10 h-screen w-screen flex items-center justify-center bg-transparent" />
+      )}
+      <LoadingOverlay
+        visible={Boolean(loadingOverlay)}
+        title={loadingOverlay?.title ?? ''}
+        subtitle={loadingOverlay?.subtitle ?? ''}
+      />
     </>
   );
 }

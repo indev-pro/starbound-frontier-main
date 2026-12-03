@@ -83,19 +83,19 @@ export const ShipyardPanel: React.FC<ShipyardPanelProps> = ({
   return (
     <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-transparent p-4 lg:p-6">
       {!bgFailed && (
-        <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
+        <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden select-none">
           <img
             src={SHIPYARD_BG_PATH}
             alt={`${system.name} orbital shipyard`}
             referrerPolicy="no-referrer"
             onError={() => setBgFailed(true)}
-            className="w-full h-full object-cover object-[center_35%] opacity-72"
+            className="w-full h-full object-cover object-[center_26%] opacity-78 transform-gpu"
           />
           <div
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, rgba(11,11,12,0.78) 0%, rgba(11,11,12,0.56) 45%, rgba(11,11,12,0.84) 100%)',
+                'radial-gradient(ellipse 90% 65% at 50% 32%, rgba(11,11,12,0.25) 0%, rgba(11,11,12,0.78) 75%, rgba(11,11,12,0.92) 100%), linear-gradient(180deg, rgba(11,11,12,0.74) 0%, rgba(11,11,12,0.42) 36%, rgba(11,11,12,0.86) 100%)',
             }}
           />
         </div>

@@ -444,7 +444,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
   const handleRollDice = () => {
     const wager = Math.min(diceBet, player.credits, tableMax);
     if (wager <= 0 || diceRolling) return;
-    soundFX.playClick();
+    soundFX.playDiceRoll();
     setDiceEngaged(true);
     setDiceRolling(true);
     setDiceOutcomeText(null);
@@ -470,13 +470,13 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
         const profit = Math.round(wager * (mult - 1));
         const msg = `Rolled ${d1} + ${d2} (${sum}) — Won +${profit.toLocaleString()} cr`;
         setDiceOutcomeText(msg);
-        soundFX.playSuccess();
+        soundFX.playCasinoWin();
         onCasinoDelta(profit, `Nebula Dice win (+${profit.toLocaleString()} cr) at ${system.name}`);
         pushHistory('Nebula Dice', `${d1}+${d2}=${sum} (${dicePick})`, profit);
       } else {
         const msg = `Rolled ${d1} + ${d2} (${sum}) — Lost ${wager.toLocaleString()} cr`;
         setDiceOutcomeText(msg);
-        soundFX.playAlert();
+        soundFX.playCasinoLoss();
         onCasinoDelta(-wager, `Nebula Dice loss (-${wager.toLocaleString()} cr) at ${system.name}`);
         pushHistory('Nebula Dice', `${d1}+${d2}=${sum} (${dicePick})`, -wager);
       }
@@ -512,7 +512,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
 
     if (pScore > 21) {
       setBjMessage(`Bust at ${pScore} — Dealer takes ${wager.toLocaleString()} cr.`);
-      soundFX.playAlert();
+      soundFX.playCasinoLoss();
       onCasinoDelta(-wager, `Blackjack bust (-${wager.toLocaleString()} cr)`);
       pushHistory('Blackjack', `Bust (${pScore} vs ${dScore})`, -wager);
     } else if (dScore > 21 || pScore > dScore) {
@@ -523,16 +523,16 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
           ? `Blackjack! Paid +${profit.toLocaleString()} cr (3:2).`
           : `You win ${pScore} vs ${dScore} — +${profit.toLocaleString()} cr.`
       );
-      soundFX.playSuccess();
+      soundFX.playCasinoWin();
       onCasinoDelta(profit, `Blackjack win (+${profit.toLocaleString()} cr)`);
       pushHistory('Blackjack', `Win (${pScore} vs ${dScore})`, profit);
     } else if (pScore === dScore) {
       setBjMessage(`Push at ${pScore} — Wager returned.`);
-      soundFX.playClick();
+      soundFX.playCasinoChip();
       pushHistory('Blackjack', `Push (${pScore})`, 0);
     } else {
       setBjMessage(`Dealer wins ${dScore} vs ${pScore} — Lost ${wager.toLocaleString()} cr.`);
-      soundFX.playAlert();
+      soundFX.playCasinoLoss();
       onCasinoDelta(-wager, `Blackjack loss (-${wager.toLocaleString()} cr)`);
       pushHistory('Blackjack', `Loss (${pScore} vs ${dScore})`, -wager);
     }
@@ -581,7 +581,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
 
   const handleBjStand = () => {
     if (bjPhase !== 'playing') return;
-    soundFX.playClick();
+    soundFX.playCasinoChip();
     resolveBlackjack(bjPlayerCards, bjDealerCards, bjActiveWager, bjDeck);
   };
 
@@ -623,7 +623,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
   const handleSpinSlots = () => {
     const wager = Math.min(slotBet, player.credits, tableMax);
     if (wager <= 0 || slotSpinning) return;
-    soundFX.playClick();
+    soundFX.playSlotSpin();
     setSlotEngaged(true);
     setSlotSpinning(true);
     setSlotResult(null);
@@ -654,7 +654,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
             ? `Triple ${SLOT_SYMBOLS[r1].label}!`
             : 'Matched Pair!';
         setSlotResult(`${label} Won +${profit.toLocaleString()} cr (${mult}x).`);
-        soundFX.playSuccess();
+        soundFX.playCasinoWin();
         onCasinoDelta(profit, `Void Spinner ${label} (+${profit.toLocaleString()} cr)`);
         pushHistory(
           'Void Spinner',
@@ -663,7 +663,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
         );
       } else {
         setSlotResult(`No match — Lost ${wager.toLocaleString()} cr.`);
-        soundFX.playAlert();
+        soundFX.playCasinoLoss();
         onCasinoDelta(-wager, `Void Spinner spin (-${wager.toLocaleString()} cr)`);
         pushHistory(
           'Void Spinner',
@@ -712,7 +712,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
 
   const togglePokerHold = (index: number) => {
     if (pokerPhase !== 'holding') return;
-    soundFX.playClick();
+    soundFX.playCardSnap();
     setPokerHeld((prev) => prev.map((v, i) => (i === index ? !v : v)));
   };
 
@@ -745,7 +745,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
     if (payout > 0) {
       pokerOutcomeTimerRef.current = window.setTimeout(() => {
         pokerOutcomeTimerRef.current = null;
-        soundFX.playSuccess();
+        soundFX.playCasinoWin();
       }, 210);
       onCasinoDelta(
         payout,
@@ -758,7 +758,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
     } else {
       pokerOutcomeTimerRef.current = window.setTimeout(() => {
         pokerOutcomeTimerRef.current = null;
-        soundFX.playAlert();
+        soundFX.playCasinoLoss();
       }, 210);
       setPokerMessage(`${evalResult.label} — Lost ${pokerActiveWager.toLocaleString()} cr.`);
       pushHistory('Cosmic Poker', evalResult.label, -pokerActiveWager);
@@ -782,7 +782,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
     if (ticket.prize > 0 && ticket.winningSymbolId) {
       const sym = LOTTO_SYMBOLS.find((s) => s.id === ticket.winningSymbolId);
       const net = ticket.prize - ticket.cost;
-      soundFX.playSuccess();
+      soundFX.playCasinoWin();
       onCasinoDelta(
         ticket.prize,
         `Scratch Lotto 3× ${sym?.label ?? 'Match'} (+${ticket.prize.toLocaleString()} cr)`
@@ -792,7 +792,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
       );
       pushHistory('Scratch Lotto', `3× ${sym?.label ?? 'Match'} (${ticket.cost} cr)`, net);
     } else {
-      soundFX.playAlert();
+      soundFX.playCasinoLoss();
       setLottoMessage(`No 3-of-a-kind match — Lost ${ticket.cost.toLocaleString()} cr.`);
       pushHistory('Scratch Lotto', `No match (${ticket.cost} cr)`, -ticket.cost);
     }
@@ -802,7 +802,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
   const handleBuyLottoTicket = () => {
     const cost = Math.min(Math.max(100, lottoBet), player.credits, tableMax);
     if (cost < 50 || player.credits < cost) return;
-    soundFX.playClick();
+    soundFX.playCasinoChip();
     onCasinoDelta(-cost, `Scratch Lotto ticket (-${cost.toLocaleString()} cr)`);
     const fresh = generateScratchTicket(cost);
     lottoTicketRef.current = fresh;
@@ -813,7 +813,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
   const scratchLottoCell = (cellIdx: number) => {
     const curr = lottoTicketRef.current;
     if (!curr || curr.settled || curr.cells[cellIdx]?.scratched) return;
-    soundFX.playClick();
+    soundFX.playCasinoChip();
     const updatedCells = curr.cells.map((c, idx) =>
       idx === cellIdx ? { ...c, scratched: true } : c
     );
@@ -860,7 +860,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
       : lottoBet;
 
   const setCurrentBet = (amt: number) => {
-    soundFX.playClick();
+    soundFX.playCasinoChip();
     if (activeGame === 'dice') setDiceBet(amt);
     else if (activeGame === 'blackjack') setBjBet(amt);
     else if (activeGame === 'slots') setSlotBet(amt);
@@ -884,7 +884,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
     if (activeGame === 'blackjack' || activeGame === 'poker') {
       soundFX.playCardShuffle();
     } else {
-      soundFX.playClick();
+      soundFX.playCasinoChip();
     }
     if (activeGame === 'dice') {
       setDiceEngaged(false);
@@ -1195,7 +1195,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => {
-                    soundFX.playClick();
+                    soundFX.playCasinoChip();
                     setDicePick(opt.id as typeof dicePick);
                   }}
                   className={`px-3 py-2 rounded-lg border text-left transition-colors backdrop-blur-sm ${
@@ -1481,7 +1481,7 @@ export const CasinoPanel: React.FC<CasinoPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      soundFX.playClick();
+                      soundFX.playCardSnap();
                       setPokerHeld([true, true, true, true, true]);
                     }}
                     className="px-3.5 py-2.5 text-xs font-medium rounded-lg bg-[#111113]/90 border border-[#26262A] text-zinc-200 hover:bg-[#171719] hover:border-[#34343A] transition-colors"
