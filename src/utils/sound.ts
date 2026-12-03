@@ -1,0 +1,775 @@
+const AUDIO_STORAGE_KEY = 'starbound_audio_settings_v1';
+
+export interface AudioSettings {
+  masterVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  musicVolume: number; // 0..1
+  muted: boolean;
+  musicEnabled: boolean;
+}
+
+const DEFAULT_SETTINGS: AudioSettings = {
+  masterVolume: 0.8,
+  sfxVolume: 0.85,
+  musicVolume: 0.7,
+  muted: false,
+  musicEnabled: true,
+};
+
+function loadAudioSettings(): AudioSettings {
+  if (typeof window === 'undefined') return { ...DEFAULT_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(AUDIO_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<AudioSettings>;
+    return {
+      masterVolume:
+        typeof parsed.masterVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.masterVolume))
+          : DEFAULT_SETTINGS.masterVolume,
+      sfxVolume:
+        typeof parsed.sfxVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.sfxVolume))
+          : DEFAULT_SETTINGS.sfxVolume,
+      musicVolume:
+        typeof parsed.musicVolume === 'number'
+          ? Math.max(0, Math.min(1, parsed.musicVolume))
+          : DEFAULT_SETTINGS.musicVolume,
+      muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
+      musicEnabled:
+        typeof parsed.musicEnabled === 'boolean'
+          ? parsed.musicEnabled
+          : DEFAULT_SETTINGS.musicEnabled,
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+const BACKGROUND_MUSIC_URL = '/assets/aistudio/scott-buckley-permafrost_chosic.com__880bf534.mp3';
+
+class SoundController {
+  private ctx: AudioContext | null = null;
+  private settings: AudioSettings = loadAudioSettings();
+  private bgmAudio: HTMLAudioElement | null = null;
+  private listeners = new Set<() => void>();
+  public isAmbientPlaying = false;
+
+  private whiteNoiseBuffer: AudioBuffer | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
+  private casinoAmbienceWanted = false;
+  private casinoAmbienceNodes: {
+    ctx: AudioContext;
+    masterGain: GainNode;
+    source: AudioBufferSourceNode;
+    lfo: OscillatorNode;
+    eventTimer: number | null;
+  } | null = null;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      const unlockAndStart = () => {
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx
+            .resume()
+            .then(() => {
+              this.tryResumeCasinoAmbience();
+            })
+            .catch(() => {});
+        } else if (this.casinoAmbienceWanted && !this.casinoAmbienceNodes) {
+          this.tryResumeCasinoAmbience();
+        }
+        if (
+          this.settings.musicEnabled &&
+          !this.settings.muted &&
+          this.settings.musicVolume > 0 &&
+          !this.isAmbientPlaying
+        ) {
+          this.startAmbientMusic();
+        }
+        window.removeEventListener('pointerdown', unlockAndStart);
+        window.removeEventListener('keydown', unlockAndStart);
+      };
+      window.addEventListener('pointerdown', unlockAndStart, { passive: true });
+      window.addEventListener('keydown', unlockAndStart, { passive: true });
+    }
+  }
+
+  get muted(): boolean {
+    return this.settings.muted;
+  }
+
+  set muted(val: boolean) {
+    this.setMuted(val);
+  }
+
+  getSettings(): AudioSettings {
+    return { ...this.settings };
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit() {
+    this.listeners.forEach((fn) => fn());
+  }
+
+  private notify() {
+    this.saveSettings();
+    this.emit();
+  }
+
+  private saveSettings() {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify(this.settings));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  private ensureContext(ignoreMute = false): AudioContext | null {
+    if ((!ignoreMute && this.settings.muted) || typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx
+        .resume()
+        .then(() => {
+          this.tryResumeCasinoAmbience();
+        })
+        .catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  private getWhiteNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.whiteNoiseBuffer && this.whiteNoiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.whiteNoiseBuffer;
+    }
+    const length = Math.floor(ctx.sampleRate * 1.5);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.whiteNoiseBuffer = buffer;
+    return buffer;
+  }
+
+  private getPinkNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.pinkNoiseBuffer && this.pinkNoiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.pinkNoiseBuffer;
+    }
+    const length = Math.floor(ctx.sampleRate * 3.0);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    let b3 = 0;
+    let b4 = 0;
+    let b5 = 0;
+    let b6 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+      b6 = white * 0.115926;
+    }
+    this.pinkNoiseBuffer = buffer;
+    return buffer;
+  }
+
+  private connectWithOptionalPan(
+    ctx: AudioContext,
+    node: AudioNode,
+    dest: AudioNode,
+    pan: number
+  ) {
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      node.connect(panner);
+      panner.connect(dest);
+    } else {
+      node.connect(dest);
+    }
+  }
+
+  private ensureBgmAudio(): HTMLAudioElement | null {
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+    if (!this.bgmAudio) {
+      const audio = new Audio(BACKGROUND_MUSIC_URL);
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = this.getEffectiveMusicGain();
+      this.bgmAudio = audio;
+    }
+    return this.bgmAudio;
+  }
+
+  private getEffectiveSfxGain(): number {
+    if (this.settings.muted) return 0;
+    return this.settings.masterVolume * this.settings.sfxVolume;
+  }
+
+  private getEffectiveMusicGain(): number {
+    if (this.settings.muted || !this.settings.musicEnabled) return 0;
+    return Math.max(0, Math.min(1, this.settings.masterVolume * this.settings.musicVolume));
+  }
+
+  private updateLiveAmbientGain() {
+    if (this.bgmAudio) {
+      this.bgmAudio.volume = this.getEffectiveMusicGain();
+    }
+    this.updateLiveCasinoGain();
+  }
+
+  private updateLiveCasinoGain() {
+    const sfx = this.getEffectiveSfxGain();
+    if (this.casinoAmbienceNodes) {
+      const { ctx, masterGain } = this.casinoAmbienceNodes;
+      masterGain.gain.setTargetAtTime(0.065 * sfx, ctx.currentTime, 0.08);
+    } else if (this.casinoAmbienceWanted && sfx > 0.001) {
+      this.startCasinoAmbience();
+    }
+  }
+
+  private tryResumeCasinoAmbience() {
+    if (!this.casinoAmbienceWanted) return;
+    if (this.casinoAmbienceNodes) {
+      this.updateLiveCasinoGain();
+      return;
+    }
+    this.startCasinoAmbience();
+  }
+
+  setMasterVolume(vol: number) {
+    this.settings.masterVolume = Math.max(0, Math.min(1, vol));
+    if (vol > 0 && this.settings.muted) {
+      this.settings.muted = false;
+    }
+    this.updateLiveAmbientGain();
+    if (this.settings.musicEnabled && !this.settings.muted && this.settings.musicVolume > 0 && !this.isAmbientPlaying) {
+      this.startAmbientMusic();
+    }
+    this.notify();
+  }
+
+  setSfxVolume(vol: number) {
+    this.settings.sfxVolume = Math.max(0, Math.min(1, vol));
+    this.updateLiveCasinoGain();
+    this.notify();
+  }
+
+  setMusicVolume(vol: number) {
+    this.settings.musicVolume = Math.max(0, Math.min(1, vol));
+    if (vol > 0) {
+      this.settings.musicEnabled = true;
+      if (!this.isAmbientPlaying && !this.settings.muted) {
+        this.startAmbientMusic();
+      }
+    } else {
+      this.settings.musicEnabled = false;
+      this.stopAmbientMusic();
+    }
+    this.updateLiveAmbientGain();
+    this.notify();
+  }
+
+  setMuted(muted: boolean) {
+    this.settings.muted = muted;
+    if (muted) {
+      this.updateLiveAmbientGain();
+    } else {
+      if (this.settings.musicEnabled && this.settings.musicVolume > 0 && !this.isAmbientPlaying) {
+        this.startAmbientMusic();
+      } else {
+        this.updateLiveAmbientGain();
+      }
+    }
+    this.notify();
+  }
+
+  toggleAmbientMusic(start?: boolean): boolean {
+    const shouldStart = start !== undefined ? start : !this.isAmbientPlaying;
+    this.settings.musicEnabled = shouldStart;
+    if (shouldStart) {
+      if (this.settings.musicVolume === 0) {
+        this.settings.musicVolume = 0.7;
+      }
+      this.startAmbientMusic();
+    } else {
+      this.stopAmbientMusic();
+    }
+    this.notify();
+    return this.isAmbientPlaying;
+  }
+
+  startAmbientMusic() {
+    const audio = this.ensureBgmAudio();
+    if (!audio) return;
+    this.updateLiveAmbientGain();
+
+    if (this.isAmbientPlaying && !audio.paused) {
+      return;
+    }
+
+    this.isAmbientPlaying = true;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          this.isAmbientPlaying = true;
+          this.emit();
+        })
+        .catch(() => {
+          this.isAmbientPlaying = false;
+          this.emit();
+        });
+    }
+  }
+
+  stopAmbientMusic() {
+    this.isAmbientPlaying = false;
+    if (this.bgmAudio) {
+      try {
+        this.bgmAudio.pause();
+      } catch {
+        // Ignore pause errors
+      }
+    }
+  }
+
+  // Quiet looping cantina / casino lounge ambience: distant crowd murmur, soft chatter swells, and chinking glasses
+  startCasinoAmbience() {
+    this.casinoAmbienceWanted = true;
+    const sfx = this.getEffectiveSfxGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    if (this.casinoAmbienceNodes) {
+      this.updateLiveCasinoGain();
+      return;
+    }
+
+    const now = ctx.currentTime;
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(0.065 * sfx, now + 0.65);
+    masterGain.connect(ctx.destination);
+
+    // Warm distant crowd murmur bed
+    const source = ctx.createBufferSource();
+    source.buffer = this.getPinkNoiseBuffer(ctx);
+    source.loop = true;
+
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(680, now);
+
+    const formant = ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(340, now);
+    formant.Q.setValueAtTime(0.75, now);
+
+    const bedGain = ctx.createGain();
+    bedGain.gain.setValueAtTime(0.48, now);
+
+    const lfo = ctx.createOscillator();
+    const lfoDepth = ctx.createGain();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(0.14, now);
+    lfoDepth.gain.setValueAtTime(95, now);
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(formant.frequency);
+
+    source.connect(lowpass);
+    lowpass.connect(formant);
+    formant.connect(bedGain);
+    bedGain.connect(masterGain);
+
+    source.start(now);
+    lfo.start(now);
+
+    const spawnLoungeDetail = () => {
+      const active = this.casinoAmbienceNodes;
+      if (!active || !this.casinoAmbienceWanted) return;
+      const curGain = this.getEffectiveSfxGain();
+      if (curGain <= 0.001 || active.ctx.state !== 'running') return;
+
+      const t = active.ctx.currentTime;
+      const roll = Math.random();
+
+      if (roll < 0.56) {
+        // Distant chatter swell (warm voice-band murmur)
+        const chatterSrc = active.ctx.createBufferSource();
+        chatterSrc.buffer = this.getPinkNoiseBuffer(active.ctx);
+        const offset = Math.random() * 1.8;
+        const dur = 0.45 + Math.random() * 0.45;
+
+        const bp = active.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(420 + Math.random() * 440, t);
+        bp.Q.setValueAtTime(2.6, t);
+
+        const g = active.ctx.createGain();
+        const peak = 0.24 + Math.random() * 0.14;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(peak, t + dur * 0.35);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+
+        chatterSrc.connect(bp);
+        bp.connect(g);
+        this.connectWithOptionalPan(active.ctx, g, active.masterGain, (Math.random() - 0.5) * 1.2);
+        chatterSrc.start(t, offset, dur + 0.04);
+      } else if (roll < 0.85) {
+        // Delicate distant glass clink (double partial crystal tap)
+        const pan = (Math.random() - 0.5) * 1.3;
+        const taps = Math.random() < 0.5 ? [0, 0.062] : [0];
+        taps.forEach((delay, idx) => {
+          const baseFreq = (idx === 0 ? 2550 : 2880) + Math.random() * 420;
+          [baseFreq, baseFreq * 1.56].forEach((freq, pIdx) => {
+            const osc = active.ctx.createOscillator();
+            const g = active.ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, t + delay);
+            const peak = (pIdx === 0 ? 0.14 : 0.07) * (idx === 0 ? 1 : 0.7);
+            g.gain.setValueAtTime(0.0001, t + delay);
+            g.gain.linearRampToValueAtTime(peak, t + delay + 0.004);
+            g.gain.exponentialRampToValueAtTime(0.0005, t + delay + 0.24);
+            osc.connect(g);
+            this.connectWithOptionalPan(active.ctx, g, active.masterGain, pan);
+            osc.start(t + delay);
+            osc.stop(t + delay + 0.26);
+          });
+        });
+      } else {
+        // Subtle distant ceramic chip clack
+        const chipSrc = active.ctx.createBufferSource();
+        chipSrc.buffer = this.getWhiteNoiseBuffer(active.ctx);
+        const bp = active.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2100 + Math.random() * 600, t);
+        bp.Q.setValueAtTime(3.2, t);
+
+        const g = active.ctx.createGain();
+        g.gain.setValueAtTime(0.18, t);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + 0.025);
+        chipSrc.connect(bp);
+        bp.connect(g);
+        this.connectWithOptionalPan(active.ctx, g, active.masterGain, (Math.random() - 0.5) * 1.4);
+        chipSrc.start(t, Math.random() * 0.8, 0.03);
+      }
+    };
+
+    const eventTimer = window.setInterval(spawnLoungeDetail, 1450);
+
+    this.casinoAmbienceNodes = {
+      ctx,
+      masterGain,
+      source,
+      lfo,
+      eventTimer,
+    };
+  }
+
+  stopCasinoAmbience() {
+    this.casinoAmbienceWanted = false;
+    const nodes = this.casinoAmbienceNodes;
+    if (!nodes) return;
+    this.casinoAmbienceNodes = null;
+
+    if (nodes.eventTimer !== null) {
+      window.clearInterval(nodes.eventTimer);
+    }
+
+    const now = nodes.ctx.currentTime;
+    try {
+      nodes.masterGain.gain.setValueAtTime(nodes.masterGain.gain.value, now);
+      nodes.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.14);
+    } catch {
+      // Ignore gain ramp errors
+    }
+
+    window.setTimeout(() => {
+      try {
+        nodes.source.stop();
+        nodes.source.disconnect();
+      } catch {
+        // Ignore stop errors
+      }
+      try {
+        nodes.lfo.stop();
+        nodes.lfo.disconnect();
+      } catch {
+        // Ignore stop errors
+      }
+      try {
+        nodes.masterGain.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }, 180);
+  }
+
+  // Distinct paper-flutter / riffle-shuffle sound when a card hand is first dealt or reset
+  playCardShuffle() {
+    const sfx = this.getEffectiveSfxGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const noiseBuf = this.getWhiteNoiseBuffer(ctx);
+    const flutterCount = 11;
+
+    for (let i = 0; i < flutterCount; i++) {
+      // Riffle accelerates slightly toward the middle of the deck interleaving
+      const progress = i / (flutterCount - 1);
+      const t = now + progress * 0.22 + (Math.sin(progress * Math.PI) * -0.012);
+
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450 + i * 95 + Math.random() * 220, t);
+      bp.Q.setValueAtTime(1.7, t);
+
+      const gain = ctx.createGain();
+      const peak = (0.045 + Math.sin(progress * Math.PI) * 0.03) * sfx;
+      gain.gain.setValueAtTime(0.0005, t);
+      gain.gain.linearRampToValueAtTime(peak, t + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.024);
+
+      src.connect(bp);
+      bp.connect(gain);
+      this.connectWithOptionalPan(ctx, gain, ctx.destination, (i % 2 === 0 ? -0.22 : 0.22));
+      src.start(t, (i * 0.09) % 1.0, 0.03);
+    }
+
+    // Soft bridge-settle flutter at the end of the riffle
+    const settleStart = now + 0.225;
+    const settleSrc = ctx.createBufferSource();
+    settleSrc.buffer = noiseBuf;
+
+    const settleFilter = ctx.createBiquadFilter();
+    settleFilter.type = 'bandpass';
+    settleFilter.frequency.setValueAtTime(1250, settleStart);
+    settleFilter.frequency.exponentialRampToValueAtTime(720, settleStart + 0.075);
+    settleFilter.Q.setValueAtTime(1.3, settleStart);
+
+    const settleGain = ctx.createGain();
+    settleGain.gain.setValueAtTime(0.05 * sfx, settleStart);
+    settleGain.gain.exponentialRampToValueAtTime(0.0008, settleStart + 0.08);
+
+    settleSrc.connect(settleFilter);
+    settleFilter.connect(settleGain);
+    settleGain.connect(ctx.destination);
+    settleSrc.start(settleStart, 0.35, 0.09);
+  }
+
+  // Tactile physical card snap (for Blackjack Hit / Double or single card placement)
+  playCardSnap(offsetSec = 0) {
+    const sfx = this.getEffectiveSfxGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const t = ctx.currentTime + offsetSec;
+    const noiseBuf = this.getWhiteNoiseBuffer(ctx);
+
+    // High-frequency crisp card edge snap
+    const snapSrc = ctx.createBufferSource();
+    snapSrc.buffer = noiseBuf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2100, t);
+
+    const snapGain = ctx.createGain();
+    snapGain.gain.setValueAtTime(0.075 * sfx, t);
+    snapGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.022);
+
+    snapSrc.connect(hp);
+    hp.connect(snapGain);
+    snapGain.connect(ctx.destination);
+    snapSrc.start(t, Math.random() * 0.7, 0.028);
+
+    // Subtle felt/cardboard thud
+    const bodyOsc = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    bodyOsc.type = 'triangle';
+    bodyOsc.frequency.setValueAtTime(195, t);
+    bodyOsc.frequency.exponentialRampToValueAtTime(78, t + 0.028);
+    bodyGain.gain.setValueAtTime(0.055 * sfx, t);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.032);
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(ctx.destination);
+    bodyOsc.start(t);
+    bodyOsc.stop(t + 0.035);
+  }
+
+  // Haptic layered Draw Cards sound: subtle cosmic digital swoosh + physical card snap(s)
+  playCardDraw(cardsDrawn = 3) {
+    const sfx = this.getEffectiveSfxGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const noiseBuf = this.getWhiteNoiseBuffer(ctx);
+
+    // Layer 1: Subtle digital cosmic swoosh
+    const swooshSrc = ctx.createBufferSource();
+    swooshSrc.buffer = noiseBuf;
+    const swooshFilter = ctx.createBiquadFilter();
+    swooshFilter.type = 'bandpass';
+    swooshFilter.frequency.setValueAtTime(340, now);
+    swooshFilter.frequency.exponentialRampToValueAtTime(1850, now + 0.13);
+    swooshFilter.Q.setValueAtTime(2.4, now);
+
+    const swooshGain = ctx.createGain();
+    swooshGain.gain.setValueAtTime(0.0008, now);
+    swooshGain.gain.linearRampToValueAtTime(0.052 * sfx, now + 0.04);
+    swooshGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.16);
+
+    swooshSrc.connect(swooshFilter);
+    swooshFilter.connect(swooshGain);
+    swooshGain.connect(ctx.destination);
+    swooshSrc.start(now, 0.15, 0.18);
+
+    // Airy digital harmonic glide
+    const shimmer = ctx.createOscillator();
+    const shimmerGain = ctx.createGain();
+    shimmer.type = 'sine';
+    shimmer.frequency.setValueAtTime(520, now);
+    shimmer.frequency.exponentialRampToValueAtTime(1040, now + 0.12);
+    shimmerGain.gain.setValueAtTime(0.0008, now);
+    shimmerGain.gain.linearRampToValueAtTime(0.026 * sfx, now + 0.03);
+    shimmerGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+    shimmer.connect(shimmerGain);
+    shimmerGain.connect(ctx.destination);
+    shimmer.start(now);
+    shimmer.stop(now + 0.15);
+
+    // Layer 2: Physical card snap(s) synced right onto the swoosh tail
+    const snapCount = Math.max(1, Math.min(4, cardsDrawn));
+    for (let i = 0; i < snapCount; i++) {
+      this.playCardSnap(0.035 + i * 0.044);
+    }
+  }
+
+  playClick() {
+    const sfx = this.getEffectiveSfxGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(1240, now + 0.032);
+    gain.gain.setValueAtTime(0.055 * sfx, now);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.042);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.045);
+  }
+
+  playTrade() {
+    const sfx = this.getEffectiveSfxGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [587.33, 880].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.055);
+      gain.gain.setValueAtTime(0.075 * sfx, now + idx * 0.055);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.055 + 0.12);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.055);
+      osc.stop(now + idx * 0.055 + 0.13);
+    });
+  }
+
+  playJump() {
+    const sfx = this.getEffectiveSfxGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.25);
+    gain.gain.setValueAtTime(0.085 * sfx, now);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.29);
+  }
+
+  playAlert() {
+    const sfx = this.getEffectiveSfxGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [330, 262].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+      gain.gain.setValueAtTime(0.05 * sfx, now + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.11 + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.11);
+    });
+  }
+
+  playSuccess() {
+    const sfx = this.getEffectiveSfxGain();
+    if (sfx <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [440, 554.37, 659.25].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.07);
+      gain.gain.setValueAtTime(0.075 * sfx, now + idx * 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + idx * 0.07 + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.07);
+      osc.stop(now + idx * 0.07 + 0.19);
+    });
+  }
+}
+
+export const soundFX = new SoundController();

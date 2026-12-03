@@ -1,0 +1,6 @@
+{
+  "name": "Starbound Frontier",
+  "description": "A 2D procedural space game with dynamic supply-and-demand economies, manufacturing chains, hyperlane navigation, and faction dynamics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
